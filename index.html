@@ -207,7 +207,7 @@ body.panel #world{filter:brightness(.84) saturate(.84)}.compact{width:min(450px,
 <dialog id="modal" class="glass compact">
 <button id="dismiss" class="small" aria-label="닫기">×</button>
 <div id="guide" hidden><h2>게임 방법</h2>
-<p>상대를 맞힐 때마다 <strong>1점!</strong><br>팀전은 10 대 10으로 진행해요. 빈자리는 봇이 채우고, 우리 팀은 맞지 않아요.</p>
+<p>상대를 맞힐 때마다 <strong>1점!</strong><br>팀전은 10 대 10이고 빈자리는 봇이 채워요. 우리 팀에 닿은 눈덩이는 그 자리에서 터져요. 하트는 줄지 않아요.</p>
 <div class="tip"><span class="glyph" data-g="game"></span><div><b>움직이기</b><br>왼쪽 조이스틱이나 방향키, WASD로 움직여요.<br>미니맵에서 <b style="color:#165dcd">나는 파란색</b>, <b style="color:#148158">우리 팀은 초록색</b>, <b style="color:#c92841">상대는 빨간색</b>이에요.</div></div>
 <div class="tip"><span class="glyph" data-g="ball"></span><div><b>눈덩이 던지기</b><br>던지기 버튼이나 스페이스바를 짧게 눌렀다 떼면 가까운 상대에게 던져요. 눈밭을 직접 눌러 방향도 정할 수 있어요.<br><b>꾹 눌러 2배!</b> 1.2초 동안 게이지를 채우고 손을 떼면 큰 눈덩이가 하트 2개를 깎아요. 사거리는 경기장 가로의 4분의 1이에요.</div></div>
 <div class="tip"><span class="glyph" data-g="fast"></span><div><b>피하기</b><br>피하기 버튼이나 Shift로 빠르게 이동해요. 하트가 모두 사라지면 3초 뒤 다시 시작해요.</div></div>
@@ -1625,6 +1625,25 @@ function begin(g,seconds=180){
   fillBots(g)
 }
 function cancelThrow(p){p.fire=false;p.charge=0;p.pending=null}
+// Resolve the first contact along this tick's path, independent of join order.
+function firstContact(b,players,len){
+  const ux=b.vx/SPEED,uy=b.vy/SPEED,r=RADIUS+b.radius;
+  let target=null,dist=Infinity;
+  for(const p of players){
+    if(p.id===b.by||!p.online||!p.hp)continue;
+    const ally=friends(p,b);
+    if(!ally&&(p.safe||p.rush))continue;
+    const dx=p.x-b.x,dy=p.y-b.y,along=dx*ux+dy*uy;
+    if(along< -r||along>len+r)continue;
+    const gap=r*r-(dx*uy-dy*ux)**2;
+    if(gap<0)continue;
+    const half=Math.sqrt(gap),entry=Math.max(0,along-half);
+    if(along+half<0||entry>len||mag(p.x-b.ox,p.y-b.oy)>RANGE)continue;
+    if(entry<dist||(entry===dist&&ally)){target=p;dist=entry}
+  }
+  if(!target)return null;
+  return {target,x:b.x+dist*ux,y:b.y+dist*uy}
+}
 function control(p,m){
   if(!p||!p.hp||!p.online)return;
   let [dx,dy,fire,fx,fy,boost,cancel]=m;
@@ -1682,10 +1701,12 @@ function step(g,dt){
   }
   g.balls=g.balls.filter(b=>{
     const len=Math.min(b.left,SPEED*dt);
+    const contact=firstContact(b,g.ps,len);
     b.x+=b.vx*len/SPEED;b.y+=b.vy*len/SPEED;b.left-=len;
     if(b.x<0||b.y<0||b.x>WIDTH||b.y>HEIGHT||rocks.some(([x,y,r])=>(b.x-x)**2+(b.y-y)**2<(r+b.radius)**2)){emit(0,b.x|0,b.y|0);return false}
-    for(const p of g.ps){
-      if(p.id===b.by||friends(p,b)||!p.online||!p.hp||p.safe||p.rush||mag(b.x-p.x,b.y-p.y)>RADIUS+b.radius||mag(p.x-b.ox,p.y-b.oy)>RANGE)continue;
+    if(contact){
+      const p=contact.target;
+      if(friends(p,b)){emit(0,contact.x|0,contact.y|0);return false}
       p.hp=Math.max(0,p.hp-b.damage);p.safe=.65;
       const from=g.ps.find(q=>q.id===b.by);
       if(from){from.score++;from.hits++;if(g.teams&&b.team>=0)g.scores[b.team]++}
@@ -2271,7 +2292,7 @@ setInterval(()=>{
   }
 },4500);
 function makeQR(){
-  roomLink=location.origin+location.pathname+'?v=3.0#join='+room;$('guest').href=roomLink;if(roomLink===lastQR)return;
+  roomLink=location.origin+location.pathname+'?v=3.1#join='+room;$('guest').href=roomLink;if(roomLink===lastQR)return;
   const qr=new QR(0,0);qr.addData(roomLink);qr.make();
   all('.code').forEach(c=>{const n=qr.getModuleCount(),s=12;c.width=c.height=(n+8)*s;
     const ct=c.getContext('2d');rect(ct,0,0,c.width,c.height,white);
